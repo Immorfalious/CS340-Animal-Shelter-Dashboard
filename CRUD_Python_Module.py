@@ -1,14 +1,11 @@
 """MongoDB CRUD helper for the Animal Shelter project."""
-
 import os
-
-from pymongo import MongoClient
+from pymongo import MongoClient, ASCENDING
 from pymongo.errors import PyMongoError
 from urllib.parse import quote_plus
 
-
 class AnimalShelter:
-    """Basic create, read, update, and delete methods for animal records."""
+    """Create, read, update, and delete animal records."""
 
     def __init__(self, username=None, password=None):
         username = username or os.getenv("MONGO_USER")
@@ -18,8 +15,7 @@ class AnimalShelter:
         db_name = os.getenv("MONGO_DB", "aac")
         collection_name = os.getenv("MONGO_COLLECTION", "animals")
         auth_source = os.getenv("MONGO_AUTH_SOURCE", db_name)
-
-        # Use the local MongoDB instance when credentials aren't needed.
+        # Keep the database username and password out of the source code.
         if username and password:
             uri = (
                 f"mongodb://{quote_plus(username)}:{quote_plus(password)}@"
@@ -29,7 +25,6 @@ class AnimalShelter:
             uri = f"mongodb://{host}:{port}/"
         else:
             raise ValueError("Set both MONGO_USER and MONGO_PASSWORD, or neither.")
-
         self.client = MongoClient(uri, serverSelectionTimeoutMS=5000)
         self.database = self.client[db_name]
         self.collection = self.database[collection_name]
@@ -66,3 +61,29 @@ class AnimalShelter:
             return self.collection.delete_many(query).deleted_count
         except PyMongoError:
             return 0
+
+    # Return just the requested page instead of the whole collection.
+    def search_page(self, query, page_options):
+        cursor = self.collection.find(query).sort(page_options["sort"])
+        return list(cursor.skip(page_options["skip"]).limit(page_options["limit"]))
+
+    def count_matches(self, query):
+        # The table still needs the full number of matches for its page count.
+        return self.collection.count_documents(query)
+
+    def breed_counts(self, query):
+        # The pie chart uses matching records from every page.
+        from animal_search import summary_pipeline
+        return list(self.collection.aggregate(summary_pipeline(query)))
+
+    def create_search_indexes(self):
+        # Set up indexes for fields the dashboard searches most often.
+        return {
+            "animal_filters": self.collection.create_index([
+                ("animal_type", ASCENDING),
+                ("sex_upon_outcome", ASCENDING),
+                ("age_upon_outcome_in_weeks", ASCENDING),
+            ], name="animal_filters_idx"),
+            "animal_names": self.collection.create_index([("name", ASCENDING)], name="animal_name_idx"),
+            "animal_breeds": self.collection.create_index([("breed", ASCENDING)], name="animal_breed_idx"),
+        }
